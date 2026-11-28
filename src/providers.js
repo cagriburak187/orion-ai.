@@ -1,6 +1,6 @@
 export const PROVIDERS = {
   anthropic: { label: 'Claude', url: 'https://api.anthropic.com/v1/messages' },
-  openai: { label: 'ChatGPT', url: 'https://api.openai.com/v1/chat/completions' },
+  gemini: { label: 'Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/models/' },
   groq: { label: 'Groq', url: 'https://api.groq.com/openai/v1/chat/completions' }
 }
 
@@ -45,6 +45,27 @@ export async function ask(provider, { apiKey, model, system, history }) {
       const j = await res.json()
       return j.content.filter((b) => b.type === 'text').map((b) => b.text).join('')
     }
+
+    if (provider === 'gemini') {
+      const res = await fetch(p.url + encodeURIComponent(model) + ':generateContent', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: system }] },
+          contents: messages.map((m) => ({
+            role: m.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: m.content }]
+          }))
+        })
+      })
+      if (!res.ok) throw new Error(await readError(res))
+      const j = await res.json()
+      const parts = (j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts) || []
+      const out = parts.map((x) => x.text || '').join('')
+      if (!out) throw new Error('Gemini boş cevap döndü (güvenlik filtresi olabilir). Başka türlü sormayı dene.')
+      return out
+    }
+
     const res = await fetch(p.url, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + apiKey },
