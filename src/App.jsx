@@ -32,6 +32,7 @@ export default function App() {
     setMsgs(next)
     setText('')
     setLoading(true)
+    const via = PROVIDERS[provider].label
     try {
       const history = next
         .filter((m) => m.role === 'user' || m.role === 'assistant')
@@ -40,14 +41,29 @@ export default function App() {
         apiKey: settings.keys[provider],
         model: settings.models[provider],
         system: buildSystem(settings.extra),
-        history
+        history,
+        onToken: (soFar) => {
+          setMsgs((m) => {
+            const last = m[m.length - 1]
+            if (last && last.streaming) {
+              return [...m.slice(0, -1), { ...last, content: soFar }]
+            }
+            return [...m, { role: 'assistant', content: soFar, via, streaming: true }]
+          })
+        }
       })
-      setMsgs((m) => [
-        ...m,
-        { role: 'assistant', content: reply || '(boş cevap geldi)', via: PROVIDERS[provider].label }
-      ])
+      setMsgs((m) => {
+        const last = m[m.length - 1]
+        const done = { role: 'assistant', content: reply, via }
+        if (last && last.streaming) return [...m.slice(0, -1), done]
+        return [...m, done]
+      })
     } catch (e) {
-      setMsgs((m) => [...m, { role: 'error', content: e.message }])
+      setMsgs((m) => {
+        const last = m[m.length - 1]
+        const base = last && last.streaming ? [...m.slice(0, -1), { ...last, streaming: false }] : m
+        return [...base, { role: 'error', content: e.message }]
+      })
     } finally {
       setLoading(false)
     }
@@ -102,6 +118,8 @@ export default function App() {
     )
   }
 
+  const waiting = loading && !(msgs.length && msgs[msgs.length - 1].streaming)
+
   return (
     <div className="app">
       <header className="top">
@@ -141,10 +159,10 @@ export default function App() {
             <div className={'bubble ' + (m.role === 'assistant' ? 'orion' : m.role)}>
               {m.content}
             </div>
-            {m.role === 'assistant' && m.via && <div className="via">{m.via}</div>}
+            {m.role === 'assistant' && m.via && !m.streaming && <div className="via">{m.via}</div>}
           </div>
         ))}
-        {loading && <div className="bubble orion typing">Orion yazıyor...</div>}
+        {waiting && <div className="bubble orion typing">Orion yazıyor...</div>}
         <div ref={endRef} />
       </main>
 
