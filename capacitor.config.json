@@ -2,10 +2,5 @@
   "appId": "com.orion.ai",
   "appName": "Orion AI",
   "webDir": "dist",
-  "backgroundColor": "#0a0612",
-  "plugins": {
-    "CapacitorHttp": {
-      "enabled": true
-    }
-  }
+  "backgroundColor": "#0a0612"
 }
