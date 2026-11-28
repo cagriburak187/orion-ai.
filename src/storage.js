@@ -3,10 +3,10 @@ const CK = 'orion_chat_v1'
 
 export const DEFAULTS = {
   provider: 'groq',
-  keys: { anthropic: '', openai: '', groq: '' },
+  keys: { anthropic: '', gemini: '', groq: '' },
   models: {
     anthropic: 'claude-sonnet-5-5',
-    openai: 'gpt-4o-mini',
+    gemini: 'gemini-flash-latest',
     groq: 'llama-3.3-70b-versatile'
   },
   extra: ''
@@ -15,9 +15,11 @@ export const DEFAULTS = {
 export function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SK)) || {}
+    const provider = DEFAULTS.keys[s.provider] !== undefined ? s.provider : DEFAULTS.provider
     return {
       ...DEFAULTS,
       ...s,
+      provider,
       keys: { ...DEFAULTS.keys, ...(s.keys || {}) },
       models: { ...DEFAULTS.models, ...(s.models || {}) }
     }
