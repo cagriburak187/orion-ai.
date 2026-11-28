@@ -146,7 +146,44 @@ async function plainAsk(provider, args) {
   return textFromJson(provider, j)
 }
 
+export async function ask0ld(provider, { apiKey, model, system, history, onToken }) {
 export async function ask(provider, { apiKey, model, system, history, onToken }) {
+  if (!apiKey) {
+    throw new Error('Bu sağlayıcı için API anahtarı yok. Menüden Ayarlar\'a girip anahtarı ekle.')
+  }
+  const args = { apiKey, model, system, messages: normalize(history) }
+  let got = false
+  let cancelled = false
+  let out = ''
+  try {
+    try {
+      out = await Promise.race([
+        streamAsk(provider, args, (t) => {
+          if (cancelled) return
+          got = true
+          if (onToken) onToken(t)
+        }),
+        new Promise((_, rej) =>
+          setTimeout(() => {
+            if (!got) {
+              cancelled = true
+              rej(new Error('__timeout'))
+            }
+          }, 8000)
+        )
+      ])
+    } catch (e) {
+      if (!(e instanceof TypeError) && e.message !== '__timeout') throw e
+      cancelled = true
+      out = await plainAsk(provider, args)
+    }
+  } catch (e) {
+    if (e instanceof TypeError) throw new Error('Bağlantı hatası. İnterneti kontrol et.')
+    throw e
+  }
+  if (!out) throw new Error('Model boş cevap döndü (güvenlik filtresi olabilir). Başka türlü sormayı dene.')
+  return out
+}
   if (!apiKey) {
     throw new Error('Bu sağlayıcı için API anahtarı yok. Menüden Ayarlar\'a girip anahtarı ekle.')
   }
