@@ -1,33 +1,105 @@
 import { useState, useRef, useEffect } from 'react'
-
-const MODELS = ['Claude', 'GPT', 'Gemini', 'DeepSeek', 'Groq', 'OpenRouter']
+import { PROVIDERS, ask } from './providers.js'
+import { buildSystem } from './orion.js'
+import { loadSettings, saveSettings, loadChat, saveChat } from './storage.js'
+import './settings.css'
 
 export default function App() {
+  const [settings, setSettings] = useState(loadSettings)
+  const [msgs, setMsgs] = useState(loadChat)
+  const [text, setText] = useState('')
+  const [loading, setLoading] = useState(false)
   const [drawer, setDrawer] = useState(false)
   const [modelMenu, setModelMenu] = useState(false)
-  const [model, setModel] = useState('Claude')
-  const [text, setText] = useState('')
-  const [msgs, setMsgs] = useState([])
+  const [screen, setScreen] = useState('chat')
   const endRef = useRef(null)
 
+  useEffect(() => { saveChat(msgs) }, [msgs])
+  useEffect(() => { saveSettings(settings) }, [settings])
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [msgs])
+  }, [msgs, loading])
 
-  const send = () => {
+  const provider = settings.provider
+  const update = (patch) => setSettings((s) => ({ ...s, ...patch }))
+  const setKey = (p, v) => setSettings((s) => ({ ...s, keys: { ...s.keys, [p]: v } }))
+  const setModelId = (p, v) => setSettings((s) => ({ ...s, models: { ...s.models, [p]: v } }))
+
+  const send = async () => {
     const t = text.trim()
-    if (!t) return
-    setMsgs((m) => [
-      ...m,
-      { role: 'user', text: t },
-      { role: 'orion', text: 'Beynim henüz bağlı değil, Aşama 2\'de gerçek modele bağlanıyorum 😎' }
-    ])
+    if (!t || loading) return
+    const next = [...msgs, { role: 'user', content: t }]
+    setMsgs(next)
     setText('')
+    setLoading(true)
+    try {
+      const history = next
+        .filter((m) => m.role === 'user' || m.role === 'assistant')
+        .map((m) => ({ role: m.role, content: m.content }))
+      const reply = await ask(provider, {
+        apiKey: settings.keys[provider],
+        model: settings.models[provider],
+        system: buildSystem(settings.extra),
+        history
+      })
+      setMsgs((m) => [
+        ...m,
+        { role: 'assistant', content: reply || '(boş cevap geldi)', via: PROVIDERS[provider].label }
+      ])
+    } catch (e) {
+      setMsgs((m) => [...m, { role: 'error', content: e.message }])
+    } finally {
+      setLoading(false)
+    }
   }
 
   const newChat = () => {
     setMsgs([])
     setDrawer(false)
+  }
+
+  if (screen === 'settings') {
+    return (
+      <div className="app">
+        <header className="top">
+          <button className="icon" onClick={() => setScreen('chat')}>←</button>
+          <div className="logo">AYARLAR</div>
+          <div style={{ width: 44 }} />
+        </header>
+        <main className="settings">
+          {Object.entries(PROVIDERS).map(([id, p]) => (
+            <section key={id} className="card">
+              <h3>{p.label}</h3>
+              <label>API anahtarı</label>
+              <input
+                type="password"
+                autoComplete="off"
+                value={settings.keys[id]}
+                onChange={(e) => setKey(id, e.target.value)}
+                placeholder="anahtarı yapıştır"
+              />
+              <label>Model ID</label>
+              <input
+                value={settings.models[id]}
+                onChange={(e) => setModelId(id, e.target.value)}
+              />
+              <div className="status">
+                {settings.keys[id] ? '✅ anahtar girildi' : '⚪ anahtar yok'}
+              </div>
+            </section>
+          ))}
+          <section className="card">
+            <h3>Orion'a ek talimat</h3>
+            <textarea
+              rows={4}
+              value={settings.extra}
+              onChange={(e) => update({ extra: e.target.value })}
+              placeholder="Örn: Bana hep bro diye hitap et"
+            />
+          </section>
+        </main>
+      </div>
+    )
   }
 
   return (
@@ -36,20 +108,20 @@ export default function App() {
         <button className="icon" onClick={() => setDrawer(true)}>☰</button>
         <div className="logo">ORION</div>
         <button className="chip" onClick={() => setModelMenu(!modelMenu)}>
-          {model} ▾
+          {PROVIDERS[provider].label} ▾
         </button>
         {modelMenu && (
           <div className="menu">
-            {MODELS.map((m) => (
+            {Object.entries(PROVIDERS).map(([id, p]) => (
               <button
-                key={m}
-                className={m === model ? 'on' : ''}
+                key={id}
+                className={id === provider ? 'on' : ''}
                 onClick={() => {
-                  setModel(m)
+                  update({ provider: id })
                   setModelMenu(false)
                 }}
               >
-                {m}
+                {p.label}
               </button>
             ))}
           </div>
@@ -65,10 +137,14 @@ export default function App() {
           </div>
         )}
         {msgs.map((m, i) => (
-          <div key={i} className={'bubble ' + m.role}>
-            {m.text}
+          <div key={i} style={{ display: 'contents' }}>
+            <div className={'bubble ' + (m.role === 'assistant' ? 'orion' : m.role)}>
+              {m.content}
+            </div>
+            {m.role === 'assistant' && m.via && <div className="via">{m.via}</div>}
           </div>
         ))}
+        {loading && <div className="bubble orion typing">Orion yazıyor...</div>}
         <div ref={endRef} />
       </main>
 
@@ -88,9 +164,17 @@ export default function App() {
         <div className="logo">ORION</div>
         <button className="new" onClick={newChat}>+ Yeni sohbet</button>
         <div className="label">Sohbet geçmişi</div>
-        <div className="empty">Henüz sohbet yok</div>
+        <div className="empty">Geçmiş listesi Aşama 4'te geliyor</div>
         <div className="grow" />
-        <button className="ghost">⚙️ Ayarlar</button>
+        <button
+          className="ghost"
+          onClick={() => {
+            setDrawer(false)
+            setScreen('settings')
+          }}
+        >
+          ⚙️ Ayarlar
+        </button>
       </aside>
     </div>
   )
