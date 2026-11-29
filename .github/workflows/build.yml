@@ -31,6 +31,13 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Konum izinlerini ekle
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n</manifest>#' "$MANIFEST"
+          grep -q ACCESS_FINE_LOCATION "$MANIFEST"
+          cat "$MANIFEST"
+
       - name: APK derle
         working-directory: android
         run: |
