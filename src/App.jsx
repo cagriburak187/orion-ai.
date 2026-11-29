@@ -2,13 +2,17 @@ import { useState, useRef, useEffect } from 'react'
 import { PROVIDERS, ask } from './providers.js'
 import { buildSystem } from './orion.js'
 import { loadSettings, saveSettings, loadChat, saveChat } from './storage.js'
+import { TOOL_PROMPT, TOOL_LABELS, parseToolCall, stripCalls, runTool } from './tools.js'
 import './settings.css'
+
+const MAX_TOOL = 2
 
 export default function App() {
   const [settings, setSettings] = useState(loadSettings)
   const [msgs, setMsgs] = useState(loadChat)
   const [text, setText] = useState('')
   const [loading, setLoading] = useState(false)
+  const [toolStatus, setToolStatus] = useState('')
   const [drawer, setDrawer] = useState(false)
   const [modelMenu, setModelMenu] = useState(false)
   const [screen, setScreen] = useState('chat')
@@ -18,7 +22,7 @@ export default function App() {
   useEffect(() => { saveSettings(settings) }, [settings])
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [msgs, loading])
+  }, [msgs, loading, toolStatus])
 
   const provider = settings.provider
   const update = (patch) => setSettings((s) => ({ ...s, ...patch }))
@@ -28,36 +32,63 @@ export default function App() {
   const send = async () => {
     const t = text.trim()
     if (!t || loading) return
-    const next = [...msgs, { role: 'user', content: t }]
-    setMsgs(next)
+    let convo = [...msgs, { role: 'user', content: t }]
+    setMsgs(convo)
     setText('')
     setLoading(true)
     const via = PROVIDERS[provider].label
-    try {
-      const history = next
-        .filter((m) => m.role === 'user' || m.role === 'assistant')
-        .map((m) => ({ role: m.role, content: m.content }))
-      const reply = await ask(provider, {
-        apiKey: settings.keys[provider],
-        model: settings.models[provider],
-        system: buildSystem(settings.extra),
-        history,
-        onToken: (soFar) => {
-          setMsgs((m) => {
-            const last = m[m.length - 1]
-            if (last && last.streaming) {
-              return [...m.slice(0, -1), { ...last, content: soFar }]
-            }
-            return [...m, { role: 'assistant', content: soFar, via, streaming: true }]
-          })
-        }
-      })
+
+    const showFinal = (content) =>
       setMsgs((m) => {
         const last = m[m.length - 1]
-        const done = { role: 'assistant', content: reply, via }
+        const done = { role: 'assistant', content, via }
         if (last && last.streaming) return [...m.slice(0, -1), done]
         return [...m, done]
       })
+
+    try {
+      for (let round = 0; round <= MAX_TOOL; round++) {
+        const history = convo
+          .filter((m) => m.role === 'user' || m.role === 'assistant')
+          .map((m) => ({ role: m.role, content: m.content }))
+        const reply = await ask(provider, {
+          apiKey: settings.keys[provider],
+          model: settings.models[provider],
+          system: buildSystem(settings.extra) + TOOL_PROMPT,
+          history,
+          onToken: (soFar) => {
+            if (soFar.trimStart().startsWith('[[')) return
+            setMsgs((m) => {
+              const last = m[m.length - 1]
+              if (last && last.streaming) {
+                return [...m.slice(0, -1), { ...last, content: soFar }]
+              }
+              return [...m, { role: 'assistant', content: soFar, via, streaming: true }]
+            })
+          }
+        })
+
+        const call = parseToolCall(reply)
+        if (call && round < MAX_TOOL) {
+          setToolStatus(TOOL_LABELS[call.name] || '🔧 Araç çalışıyor...')
+          let result
+          try {
+            result = await runTool(call.name, call.arg)
+          } catch (e) {
+            result = 'HATA: ' + e.message
+          }
+          convo = [
+            ...convo,
+            { role: 'assistant', content: reply, hidden: true },
+            { role: 'user', content: 'ARAÇ SONUCU: ' + result, hidden: true }
+          ]
+          setMsgs(convo)
+          continue
+        }
+
+        showFinal(stripCalls(reply) || '(araç çağrısı tamamlanamadı, tekrar dene)')
+        break
+      }
     } catch (e) {
       setMsgs((m) => {
         const last = m[m.length - 1]
@@ -65,6 +96,7 @@ export default function App() {
         return [...base, { role: 'error', content: e.message }]
       })
     } finally {
+      setToolStatus('')
       setLoading(false)
     }
   }
@@ -119,6 +151,7 @@ export default function App() {
   }
 
   const waiting = loading && !(msgs.length && msgs[msgs.length - 1].streaming)
+  const visible = msgs.filter((m) => !m.hidden)
 
   return (
     <div className="app">
@@ -147,14 +180,14 @@ export default function App() {
       </header>
 
       <main className="chat">
-        {msgs.length === 0 && (
+        {visible.length === 0 && (
           <div className="hero">
             <div className="orb" />
             <h1>ORION</h1>
             <p>Naber? Ben Orion. Yaz bana.</p>
           </div>
         )}
-        {msgs.map((m, i) => (
+        {visible.map((m, i) => (
           <div key={i} style={{ display: 'contents' }}>
             <div className={'bubble ' + (m.role === 'assistant' ? 'orion' : m.role)}>
               {m.content}
@@ -162,7 +195,7 @@ export default function App() {
             {m.role === 'assistant' && m.via && !m.streaming && <div className="via">{m.via}</div>}
           </div>
         ))}
-        {waiting && <div className="bubble orion typing">Orion yazıyor...</div>}
+        {waiting && <div className="bubble orion typing">{toolStatus || 'Orion yazıyor...'}</div>}
         <div ref={endRef} />
       </main>
 
